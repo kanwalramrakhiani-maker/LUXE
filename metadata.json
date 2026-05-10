@@ -1,0 +1,13 @@
+{
+  "name": "LuxeAccessory",
+  "description": "A modern accessories e-commerce platform with AI styling and AR try-on features.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "AI Product Recommendations",
+    "Real-time Order Tracking",
+    "Admin Dashboard",
+    "AR Product Preview"
+  ]
+}

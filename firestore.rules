@@ -1,0 +1,115 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 3. Path Variable Hardening
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isEmailVerified() && (
+        request.auth.token.email == 'kanwal.ramrakhiani@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // 2. Validation Blueprints
+    function isValidProduct(data) {
+      return data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+             data.price is number && data.price >= 0 &&
+             data.category in ["Jewelry", "Bags & Wallets", "Watches", "Eyewear", "Hair Accessories", "Phone Accessories", "Belts & Scarves", "Seasonal"] &&
+             data.stock is number && data.stock >= 0 &&
+             (!('discount' in data) || (data.discount is number && data.discount >= 0 && data.discount <= 100)) &&
+             (!('images' in data) || (data.images is list && data.images.size() <= 10 && (data.images.size() == 0 || data.images[0] is string)));
+    }
+
+    function isValidOrder(data) {
+      return data.userId == request.auth.uid &&
+             data.status in ["Pending", "Packed", "Shipped", "Delivered"] &&
+             data.totalAmount is number && data.totalAmount >= 0 &&
+             data.items is list && data.items.size() > 0 &&
+             data.shippingAddress is string && data.shippingAddress.size() <= 500 &&
+             data.contactNumber is string && data.contactNumber.size() <= 20 &&
+             data.paymentMethod in ["COD", "JazzCash", "Easypaisa", "Card"] &&
+             data.createdAt == request.time &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidReview(data, productId) {
+      return data.productId == productId &&
+             data.userId == request.auth.uid &&
+             data.rating is number && data.rating >= 1 && data.rating <= 5 &&
+             data.comment is string && data.comment.size() <= 1000 &&
+             (!('images' in data) || (data.images is list && data.images.size() <= 5));
+    }
+
+    function isValidUserProfile(data) {
+      return data.email == request.auth.token.email &&
+             data.role in ["Admin", "Customer"] &&
+             (!('wishlist' in data) || (data.wishlist is list && data.wishlist.size() <= 100));
+    }
+
+    // --- Collections ---
+
+    // Products
+    match /products/{productId} {
+      allow read: if true;
+      allow create: if isAdmin() && isValidProduct(incoming());
+      allow update: if isAdmin() && isValidProduct(incoming());
+      allow delete: if isAdmin();
+
+      // Reviews Subcollection
+      match /reviews/{reviewId} {
+        allow read: if true;
+        allow create: if isEmailVerified() && isValidReview(incoming(), productId);
+        allow update: if isEmailVerified() && isOwner(existing().userId) && isValidReview(incoming(), productId) &&
+                        incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'comment', 'images']);
+        allow delete: if isAdmin() || (isEmailVerified() && isOwner(existing().userId));
+      }
+    }
+
+    // Orders
+    match /orders/{orderId} {
+      allow get: if isOwner(existing().userId) || isAdmin();
+      allow list: if isOwner(resource.data.userId) || isAdmin();
+      allow create: if isEmailVerified() && isValidOrder(incoming());
+      allow update: if isAdmin() && 
+                      incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+                      incoming().updatedAt == request.time;
+    }
+
+    // Users
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow create: if isOwner(userId) && isValidUserProfile(incoming()) && incoming().role == 'Customer';
+      allow update: if isOwner(userId) && 
+                      incoming().diff(existing()).affectedKeys().hasOnly(['wishlist']) &&
+                      isValidUserProfile(incoming());
+    }
+  }
+}
